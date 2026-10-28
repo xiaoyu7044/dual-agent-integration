@@ -120,7 +120,7 @@ def worker():
         reply = job.get("from") or "phone"
         sent = send(cfg, reply, {"kind": "result", "id": rid, "ok": ok, "text": text,
                                  "elapsed_ms": ms, "mine": "server"})
-        log("[job] id=%s ok=%s %dms chars=%d sent=%s" % (rid, ok, ms, len(text), sent))
+        log("[job] id=%s ok=%s %ss chars=%d sent=%s" % (rid, ok, ms, len(text), sent))
 
 
 def subscribe_loop():

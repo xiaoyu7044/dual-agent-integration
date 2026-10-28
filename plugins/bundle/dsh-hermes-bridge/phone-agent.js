@@ -50,7 +50,21 @@ function runDsh(task, timeoutMs) {
         // `--json` 输出 NDJSON 运行事件：取 type=final 的那条就是最终答复。
         // 为什么不用裸 stdout：插件启动日志（`[hermes-bridge] 已启动…`）也走 stdout，
         // 直接取会把这些噪音当成答复返回给调用方。
-        execFile(bin, ['headless', '--json', String(task)], { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 },
+        // 凭据：DSHA 的 App 把 key 写在 web profile，headless profile 读不到（MISSING_CREDENTIAL）。
+        // 所以在配置里显式给一份：deepseek_api_key，或 dsh_env 任意键值，注入子进程环境。
+        const extraEnv = {};
+        const cfg = cfgFile();
+        const key = process.env.DEEPSEEK_API_KEY || cfg.deepseek_api_key || '';
+        if (key)
+            extraEnv.DEEPSEEK_API_KEY = key;
+        if (cfg.dsh_env && typeof cfg.dsh_env === 'object') {
+            for (const [k, v] of Object.entries(cfg.dsh_env)) {
+                if (typeof v === 'string' && k)
+                    extraEnv[k] = v;
+            }
+        }
+        execFile(bin, ['headless', '--json', String(task)],
+            { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, ...extraEnv } },
             (err, stdout, stderr) => {
                 const raw = String(stdout || '');
                 let final = '';
