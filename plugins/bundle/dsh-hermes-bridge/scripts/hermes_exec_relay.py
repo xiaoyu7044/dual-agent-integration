@@ -92,7 +92,19 @@ def run_hermes(task: str, session: str = "", timeout_s: int = DEFAULT_TIMEOUT) -
         return False, "执行超时（%ss）。已输出部分：\n%s" % (timeout_s, trim(out)), int(time.monotonic() - t0)
     out = (p.stdout or "").strip()
     err = (p.stderr or "").strip()
+    # 瞬时失败（<3s 非零退出，常见于 hermes 启动锁/环境抖动）重试一次，并把错误正文留在日志里
+    if p.returncode != 0 and (time.monotonic() - t0) < 3:
+        log("[run] 瞬时失败 rc=%s err=%r，3s 后重试一次" % (p.returncode, err[:200]))
+        time.sleep(3)
+        try:
+            p = subprocess.run(args, capture_output=True, text=True, timeout=timeout_s,
+                               env={**os.environ})
+            out = (p.stdout or "").strip()
+            err = (p.stderr or "").strip()
+        except subprocess.TimeoutExpired:
+            return False, "重试后仍超时（%ss）" % timeout_s, int(time.monotonic() - t0)
     if p.returncode != 0 and not out:
+        log("[run] FAIL rc=%s err=%r" % (p.returncode, err[:300]))
         return False, "hermes 退出码 %s：%s" % (p.returncode, err[:600]), int(time.monotonic() - t0)
     return True, trim(out or err), int(time.monotonic() - t0)
 
