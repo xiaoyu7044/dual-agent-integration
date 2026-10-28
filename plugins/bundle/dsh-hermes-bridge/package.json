@@ -1,6 +1,6 @@
 {
   "name": "dsh-hermes-bridge",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "DeepSeek Harness <-> Hermes Agent integration: call_hermes (local or via cloud relay) + phone-agent (remote exec) + hd-events monitoring",
   "type": "module",
   "main": "hermes-bridge.js",
