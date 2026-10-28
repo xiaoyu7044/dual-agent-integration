@@ -194,9 +194,13 @@ class RelayLink {
 
     /** 发任务给对端执行器并等结果（同一 id 回投）。返回 {ok, text, elapsed_ms} */
     async call(task, opts = {}) {
-        const timeoutMs = (Number(opts.timeout_s) || Number(process.env.HERMES_TIMEOUT) || 600000);
+        // opts.timeout_s 的单位是「秒」；环境变量 HERMES_TIMEOUT 沿用毫秒（见 hermes-bridge.js）。
+        const secs = Number(opts.timeout_s);
+        const timeoutMs = (Number.isFinite(secs) && secs > 0)
+            ? Math.round(secs * 1000)
+            : (Number(process.env.HERMES_TIMEOUT) || 600000);
         const id = randomUUID();
-        const payload = { kind: 'call_hermes', id, task: String(task), timeout_s: Math.round(timeoutMs / 1000) };
+        const payload = { kind: 'call_hermes', id, task: String(task), timeout_s: Math.max(1, Math.round(timeoutMs / 1000)) };
         if (opts.session)
             payload.session = String(opts.session);
         const wait = new Promise((resolve, reject) => {

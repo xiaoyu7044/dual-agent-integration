@@ -32,7 +32,8 @@ CFG_PATH = HOME / ".hermes/relay/client_server_exec.json"
 HERMES_BIN = os.environ.get("HERMES_BIN") or str(HOME / ".local/bin/hermes")
 LOG_PATH = HOME / ".hermes/logs/exec-relay.log"
 MAX_OUT = 8000
-DEFAULT_TIMEOUT = int(os.environ.get("HERMES_TIMEOUT") or 600)
+# 本脚本的默认秒数只认 HERMES_TIMEOUT_S；HERMES_TIMEOUT 在 hermes-bridge.js 里是「毫秒」，同变量两种单位易踩坑，故不读。
+DEFAULT_TIMEOUT = int(os.environ.get("HERMES_TIMEOUT_S") or 600)
 
 _jobs: "queue.Queue[dict]" = queue.Queue()
 _ssl_ctx = ssl.create_default_context()
