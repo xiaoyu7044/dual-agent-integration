@@ -18,7 +18,7 @@
  *   webhook_secret 对应订阅的 HMAC secret（没有就不推）
  */
 import { getLink } from './relay.js';
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 
@@ -32,6 +32,34 @@ function cfgFile() {
     catch {
         return {};
     }
+}
+
+const BRIDGE_HEADERS = process.env.DSH_BRIDGE_HEADERS || '/root/.dsh/.bridge_headers';
+
+/** 调 Android 侧 3090 桥（token 由宿主写进 .bridge_headers，用 curl -H @file 传）。尽力而为，失败只记日志。 */
+function bridgeCall(route, params) {
+    try {
+        const args = ['-sS', '-m', '6', '-H', '@' + BRIDGE_HEADERS, '-G', 'http://127.0.0.1:3090' + route];
+        for (const [k, v] of Object.entries(params))
+            args.push('--data-urlencode', k + '=' + String(v));
+        const r = spawnSync('curl', args, { encoding: 'utf8', timeout: 9000 });
+        return String(r.stdout || '').trim();
+    }
+    catch (e) {
+        return 'ERR:' + String(e && e.message || e);
+    }
+}
+
+/** 手机弹一条 toast，让用户看得见「Hermes 发了什么/回了什么」。 */
+function popup(text) {
+    const t = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (!t)
+        return;
+    let body = bridgeCall('/app/toast', { text: t });
+    if (/INVALID|MISSING|required|unknown/i.test(body))
+        body = bridgeCall('/app/toast', { message: t });
+    if (body && !/"ok"\s*:\s*true/.test(body))
+        console.error('[phone-agent] toast 未确认：' + body.slice(0, 160));
 }
 
 function pushWeCom(link, text, meta) {
@@ -121,6 +149,8 @@ export function apply(ctx) {
         }
         const timeoutMs = (Number(p.timeout_s) || 900) * 1000;
         console.error('[phone-agent] 收到任务 id=' + id + ' 长度=' + task.length);
+        popup('📥 Hermes 任务：' + task);
+        pushWeCom(link, '📥 手机已收到任务（' + task.length + ' 字），开始执行…' + task.slice(0, 60), { ok: true, ack: true });
         queue = queue.then(async () => {
             const r = await runDsh(task, timeoutMs);
             try {
@@ -130,6 +160,7 @@ export function apply(ctx) {
             catch (e) {
                 console.error('[phone-agent] 回投失败：' + String(e && e.message || e));
             }
+            popup((r.ok ? '✅ ' : '❌ ') + r.text);
             pushWeCom(link, r.text.slice(0, 3500), { task: task.slice(0, 200), ok: r.ok });
         }).catch((e) => console.error('[phone-agent] 队列异常：' + String(e && e.message || e)));
     });

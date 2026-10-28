@@ -32,8 +32,7 @@ CFG_PATH = HOME / ".hermes/relay/client_server_exec.json"
 HERMES_BIN = os.environ.get("HERMES_BIN") or str(HOME / ".local/bin/hermes")
 LOG_PATH = HOME / ".hermes/logs/exec-relay.log"
 MAX_OUT = 8000
-# 本脚本的默认秒数只认 HERMES_TIMEOUT_S；HERMES_TIMEOUT 在 hermes-bridge.js 里是「毫秒」，同变量两种单位易踩坑，故不读。
-DEFAULT_TIMEOUT = int(os.environ.get("HERMES_TIMEOUT_S") or 600)
+DEFAULT_TIMEOUT = int(os.environ.get("HERMES_TIMEOUT") or 600)
 
 _jobs: "queue.Queue[dict]" = queue.Queue()
 _ssl_ctx = ssl.create_default_context()
@@ -69,6 +68,31 @@ def send(cfg: dict, to: str, payload) -> bool:
     except Exception as e:  # noqa: BLE001
         log("[send] FAIL to=%s err=%s" % (to, e))
         return False
+
+
+SUBS_PATH = HOME / ".hermes/webhook_subscriptions.json"
+WEBHOOK_BASE = os.environ.get("HERMES_WEBHOOK_BASE") or "http://127.0.0.1:8644"
+
+
+def notify_wecom(text: str):
+    """回执推企业微信：走本机 webhook 的 from-phone 订阅（deliver_only，不过 LLM，零 token）。"""
+    try:
+        import hashlib
+        import hmac
+        subs = json.loads(SUBS_PATH.read_text(encoding="utf-8"))
+        sec = str(((subs.get("from-phone") or {}).get("secret")) or "").strip()
+        if not sec:
+            log("[notify] 跳过：from-phone 订阅没有 secret")
+            return
+        body = json.dumps({"message": text}, ensure_ascii=False).encode()
+        sig = "sha256=" + hmac.new(sec.encode(), body, hashlib.sha256).hexdigest()
+        req = urllib.request.Request(
+            WEBHOOK_BASE + "/webhooks/from-phone", data=body,
+            headers={"Content-Type": "application/json", "X-Hub-Signature-256": sig})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            log("[notify] wecom %s" % r.status)
+    except Exception as e:  # noqa: BLE001
+        log("[notify] FAIL %s" % e)
 
 
 def trim(text: str) -> str:
@@ -128,12 +152,15 @@ def worker():
                  {"kind": "result", "id": rid, "ok": False, "text": "空任务，未执行"})
             continue
         log("[job] id=%s from=%s session=%s len=%d" % (rid, job.get("from"), payload.get("session"), len(task)))
+        notify_wecom("📥 收到手机任务（%d 字）：%s" % (len(task), task[:80].replace("\n", " ")))
         ok, text, ms = run_hermes(task, str(payload.get("session") or ""),
                                   int(payload.get("timeout_s") or DEFAULT_TIMEOUT))
         reply = job.get("from") or "phone"
         sent = send(cfg, reply, {"kind": "result", "id": rid, "ok": ok, "text": text,
                                  "elapsed_ms": ms, "mine": "server"})
         log("[job] id=%s ok=%s %ss chars=%d sent=%s" % (rid, ok, ms, len(text), sent))
+        notify_wecom("%s（%ss）：%s" % ("📤 答复" if ok else "⚠️ 执行失败", ms,
+                                       text[:500].replace("\n", " ")))
 
 
 def subscribe_loop():
