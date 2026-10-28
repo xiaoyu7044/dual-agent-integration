@@ -83,7 +83,7 @@ function scanLatestMtime(dir, depth = 0) {
 }
 export function apply(ctx) {
     if (!acquired || globalThis.__hdEventsApplied) {
-        console.log('[hd-events] 已有实例在运行（单实例锁/幂等保护），跳过');
+        console.error('[hd-events] 已有实例在运行（单实例锁/幂等保护），跳过');
         return;
     }
     ;
@@ -114,7 +114,7 @@ export function apply(ctx) {
         const body = JSON.stringify({ event, detail, ts: Date.now() });
         const sig = 'sha256=' + createHmac('sha256', WH_SECRET).update(body).digest('hex');
         post(WH_URL, body, sig, event, 2).catch(() => { });
-        console.log(`[hd-events] ${event}: ${detail}`);
+        console.error(`[hd-events] ${event}: ${detail}`);
     };
     const markActive = (why) => {
         if (stalledNotified && !resumedNotified) {
@@ -132,12 +132,12 @@ export function apply(ctx) {
         try {
             w = watch(SESSIONS_ROOT, { recursive: true }, () => markActive('watch'));
             w.on('error', (e) => {
-                console.log('[hd-events] watch 错误（降级为扫描模式）:', String(e).slice(0, 200));
+                console.error('[hd-events] watch 错误（降级为扫描模式）:', String(e).slice(0, 200));
                 notify('hd_watch_error', 'HD 会话监控 watch 失效，已降级为 60s 扫描模式（功能不受影响）');
             });
         }
         catch (e) {
-            console.log('[hd-events] recursive watch 不可用（降级为扫描模式）:', String(e).slice(0, 200));
+            console.error('[hd-events] recursive watch 不可用（降级为扫描模式）:', String(e).slice(0, 200));
         }
         // b. 兜底扫描：每 30s 扫一次真实 mtime（watch 漏事件/降级时保底）
         const scanTimer = setInterval(() => {
@@ -156,7 +156,7 @@ export function apply(ctx) {
                 }
             }
         }, 60000);
-        console.log(`[hd-events] 已启动：watch ${SESSIONS_ROOT}，停滞阈值 ${STALL_MIN} 分钟（pid ${process.pid}）`);
+        console.error(`[hd-events] 已启动：watch ${SESSIONS_ROOT}，停滞阈值 ${STALL_MIN} 分钟（pid ${process.pid}）`);
         // 清理：进程退出时释放锁
         const cleanup = () => {
             try {
@@ -177,6 +177,6 @@ export function apply(ctx) {
         ctx.on?.('dispose', cleanup);
     }
     catch (e) {
-        console.log('[hd-events] 启动失败:', String(e).slice(0, 200));
+        console.error('[hd-events] 启动失败:', String(e).slice(0, 200));
     }
 }

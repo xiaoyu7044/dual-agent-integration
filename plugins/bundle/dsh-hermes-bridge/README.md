@@ -13,6 +13,7 @@ DeepSeek Harness ↔ Hermes Agent 互通插件包（DSH bundle）。
 | 插件 id | 功能 |
 |---|---|
 | `hermes-bridge` | 注册 `call_hermes` 工具——HD 会话内直接调用 Hermes Agent，**双会话路由**（一次性/持久会话）。v0.4.0：会话匹配容错、调用日志、超长结果头尾保留。v0.4.1：兼容 HD 0.2.0-rc.2 实测通过、`hermes` 解析加固、依赖不再指向源码树 |
+| `phone-agent` | 反向通道（v0.5.0）——接收远端任务，跑 `dsh headless --json` 取最终答复，回投发起方，并可选推企业微信。用于「本机 Hermes 指挥手机 DSH」 |
 | `hd-events` | 事件驱动监控——监听 `~/.dsh/sessions/` 真实会话文件（fs.watch 递归 + 30s 扫描兜底），会话停滞/恢复自动 HMAC 签名 POST Hermes webhook（直推用户，零 LLM 成本）。v0.4.0：修复监听死文件导致的假告警、空闲不误报、双实例幂等保护 |
 
 ## 安装（DSH profile）
@@ -93,6 +94,52 @@ call_hermes(task: "开始新一轮诊断，重新检查", session: "server-triag
 - 结果截断保护：超过 8000 字符只返回末尾并提示
 - 串行队列：并发调用排队执行，避免挤爆 Hermes
 
+## 跨机 / 手机互联（v0.5.0 relay 传输）
+
+`hermes-bridge` 原始实现是 `execFile` 调**本机** `hermes` 可执行文件——手机上（DSHA / 任何没有 Hermes 的
+机器）根本不存在这个二进制。v0.5.0 增加 relay 传输：任务打包成消息经自建云中转（SSE + POST）交给
+对端执行器，结果按 id 回投。**工具签名、用法、返回类型都不变**，只是换了条腿。
+
+```
+手机 DSH ──call_hermes──▶ relay 云中转 ──▶ 本机执行器(hermes -z) ──▶ 结果回投 ──▶ 手机 DSH
+本机 Hermes ──exec──▶ relay 云中转 ──▶ 手机 phone-agent(dsh headless) ──▶ 结果 + 微信推送
+```
+
+### 手机端配置
+
+把 `hermes-bridge.example.json` 复制到 `~/.dsh/hermes-bridge.json`（**不要提交、不要进备份**）：
+
+```json
+{
+  "relay_url": "https://<你的中转域名>:8843",
+  "token": "<本端 client 的 token>",
+  "client_id": "phone",
+  "peer": "server-exec",
+  "dsh_bin": "dsh"
+}
+```
+
+也可以用环境变量：`HERMES_RELAY_URL` / `HERMES_RELAY_TOKEN` / `HERMES_RELAY_CLIENT` / `HERMES_RELAY_PEER` /
+`HERMES_BRIDGE_CONFIG`（配置文件路径）。传输选择规则：显式 `HERMES_TRANSPORT=relay|local` 最优先；
+否则本机有 `hermes` 就 local，没有但配了 relay 就 relay。
+
+### 服务端要求（自建中转）
+
+中转本身只需两个端点：`GET /events?client=X&token=T`（SSE）与 `POST /send?client=X&token=T`（投递给 Y）。
+鉴权是**按 client 一条 token**，所以手机、执行器、调用方各自一个 client id，互不共用、可单独吊销。
+
+本机侧还需要一个执行器（`hermes -z` 跑任务后回投），参考实现见仓库 `scripts/`（未随 npm 包发布）：
+
+- 订阅 `server-exec`，串行执行 `hermes -z "<task>"`（不带 `chat -q`，那是给终端看的，会带横幅噪音）
+- 回投 `{"kind":"result","id":...,"ok":true,"text":"..."}`
+- 逆方向：Hermes 侧脚本投 `{"kind":"exec"}` 给 `phone`，`phone-agent` 跑完回 `exec_result`
+
+### 安全
+
+- token 只从环境变量/本地配置读，**仓库里只有 `.example`**，真实值不入库、不进备份
+- 手机端不需要公网入站、不需要固定 IP；Web UI 的 token 也不用暴露给外网
+- 中转消息不落库（只在订阅队列/离线队列里），断线期间的消息在重新订阅时补投
+
 ## 验证记录（2026-08-18）
 
 | 场景 | 方法 | 结果 |
@@ -105,7 +152,8 @@ call_hermes(task: "开始新一轮诊断，重新检查", session: "server-triag
 
 ## 依赖
 
-- 主机已安装 **Hermes Agent**（`hermes` CLI 在 PATH，或设 `HERMES_BIN`）
+- **local 传输**：主机已安装 Hermes Agent（`hermes` CLI 在 PATH，或设 `HERMES_BIN`）
+- **relay 传输**：本端 client token + 可达的中转地址；对端跑执行器（本机 `hermes -z` / 手机 `dsh headless`）
 - HD 侧 webhook 订阅（`hd-events`）：`hermes webhook subscribe hd-events ...`（平台端口 8644，订阅专属 secret）
 - 可选环境变量：`DSH_HOME`（默认 `~/.dsh`）、`HERMES_HOME`（默认 `~/.hermes`）
 

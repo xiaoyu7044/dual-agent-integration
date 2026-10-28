@@ -3,3 +3,5 @@
       name: dsh-hermes-bridge
     - id: hd-events
       name: dsh-hermes-bridge
+    - id: phone-agent
+      name: dsh-hermes-bridge

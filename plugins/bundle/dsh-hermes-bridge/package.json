@@ -1,12 +1,33 @@
 {
   "name": "dsh-hermes-bridge",
-  "version": "0.4.1",
-  "description": "DeepSeek Harness <-> Hermes Agent integration: call_hermes tool + hd-events event-driven monitoring (staleness detection via webhook)",
+  "version": "0.5.0",
+  "description": "DeepSeek Harness <-> Hermes Agent integration: call_hermes (local or via cloud relay) + phone-agent (remote exec) + hd-events monitoring",
   "type": "module",
   "main": "hermes-bridge.js",
-  "files": ["hermes-bridge.js", "hd-events.js", "cordis.patch.yml", "README.md", "README.en.md"],
-  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "files": [
+    "hermes-bridge.js",
+    "relay.js",
+    "phone-agent.js",
+    "hd-events.js",
+    "cordis.patch.yml",
+    "README.md",
+    "README.en.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
   "license": "MIT",
-  "keywords": ["deepseek-harness", "hermes", "agent", "acp", "cordis"],
-  "repository": { "type": "git", "url": "https://github.com/xiaoyu7044/dual-agent-integration" }
+  "keywords": [
+    "deepseek-harness",
+    "hermes",
+    "agent",
+    "acp",
+    "cordis"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xiaoyu7044/dual-agent-integration"
+  }
 }

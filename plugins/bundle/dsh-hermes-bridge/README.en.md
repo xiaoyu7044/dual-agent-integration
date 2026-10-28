@@ -13,6 +13,7 @@ Lets **HD (DeepSeek Harness)** call **Hermes Agent** (another AI agent) from ins
 | Plugin id | Function |
 |---|---|
 | `hermes-bridge` | Registers the `call_hermes` tool — call Hermes Agent from inside an HD session, with **dual-session routing** (one-shot / persistent). v0.4.0: session-match tolerance, per-call logging, head+tail retention for long results. v0.4.1: verified on HD 0.2.0-rc.2, `hermes` binary resolution hardened, no source-tree dependency |
+| `phone-agent` | Reverse channel (v0.5.0) — receives remote tasks, runs `dsh headless --json`, returns the final answer and optionally pushes it to WeCom. Used when a desktop Hermes drives the phone's DSH |
 | `hd-events` | Event-driven monitoring — watches the real session store `~/.dsh/sessions/` (recursive fs.watch + 30s scan fallback); on stall/resume POSTs an HMAC-signed webhook to Hermes (pushes to the user, zero LLM cost). v0.4.0: fixed false alarms from a dead file, no false stall when idle, in-process idempotency |
 
 ## Install (DSH profile)
@@ -92,6 +93,28 @@ Mechanism: `hermes sessions list` finds the ID by title → `hermes sessions del
 - `execFile` with an argument array (no shell interpretation) — injection-safe
 - Truncation guard: >8000 chars returns only the tail with a notice
 - Serial queue: concurrent calls queue up, avoiding Hermes overload
+
+## Cross-machine / phone (v0.5.0 relay transport)
+
+The original `hermes-bridge` shells out to a **local** `hermes` binary, which does not exist on a phone
+(DSHA) or any box without Hermes. v0.5.0 adds a relay transport: the task is packed as a message, sent
+through a self-hosted cloud relay (SSE + POST) to the peer executor, and the answer is routed back by id.
+Tool signature, usage and return type are unchanged.
+
+```
+Phone DSH ──call_hermes──▶ relay ──▶ desktop executor (hermes -z) ──▶ answer ──▶ Phone DSH
+Desktop Hermes ──exec──▶ relay ──▶ phone-agent (dsh headless) ──▶ answer + WeCom push
+```
+
+Phone-side config: copy `hermes-bridge.example.json` to `~/.dsh/hermes-bridge.json` (never commit it,
+never let it into a backup). Env equivalents: `HERMES_RELAY_URL`, `HERMES_RELAY_TOKEN`,
+`HERMES_RELAY_CLIENT`, `HERMES_RELAY_PEER`, `HERMES_BRIDGE_CONFIG`. Transport selection:
+explicit `HERMES_TRANSPORT=relay|local` wins; otherwise `local` when a `hermes` binary exists, else `relay`
+when relay is configured.
+
+Relay server: `GET /events?client=X&token=T` (SSE) and `POST /send?client=X&token=T`; auth is one token
+per client id, so phone / executor / caller each get their own revocable token. Tokens never enter the
+repo — only the `.example` file is tracked.
 
 ## Verification (2026-08-18)
 

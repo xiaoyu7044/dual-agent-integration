@@ -27,9 +27,12 @@
  */
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { execFile } from 'node:child_process';
+import { getLink, pickTransport, relayLog } from './relay.js';
 import { appendFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 export const name = 'hermes-bridge';
+// 传输层：local = execFile 调本机 hermes；relay = 经云中转交对端执行器（手机/远端 DSH 用）
+const TRANSPORT = pickTransport();
 export const inject = ['tools'];
 // 调用日志（排障）：~/.hermes/logs/call-hermes.log
 const LOG_FILE = (process.env.HERMES_HOME || homedir() + '/.hermes') + '/logs/call-hermes.log';
@@ -56,13 +59,18 @@ function isSessionId(token) {
 export function apply(ctx) {
     // 幂等保护：同进程内 apply 可能被调用多次（cordis 多入口），只注册一次
     if (globalThis.__hermesBridgeApplied) {
-        console.log('[hermes-bridge] 已有实例在运行（幂等保护），跳过');
+        console.error('[hermes-bridge] 已有实例在运行（幂等保护），跳过');
         return;
     }
     ;
     globalThis.__hermesBridgeApplied = true;
-    console.log(`[hermes-bridge] 已启动：call_hermes 工具注册（pid ${process.pid}）`);
-    console.log(`[hermes-bridge] hermes 可执行：${hermesBinPath()}`);
+    console.error(`[hermes-bridge] 已启动：call_hermes 工具注册（pid ${process.pid}）`);
+    if (TRANSPORT === 'relay') {
+        console.error('[hermes-bridge] 传输=relay（本机无 hermes，走云中转；对端默认 server-exec）');
+    }
+    else {
+        console.error(`[hermes-bridge] 传输=local；hermes 可执行：${hermesBinPath()}`);
+    }
     // 并发控制：串行队列（一次只跑一个 call_hermes，避免多任务挤爆 Hermes）
     let queue = Promise.resolve();
     /** 按标题查持久会话的 session ID（不存在返回 null）。
@@ -137,6 +145,24 @@ export function apply(ctx) {
             const startedAt = Date.now();
             const taskBrief = String(task).slice(0, 120);
             const timeoutMs = Number(process.env.HERMES_TIMEOUT) || 600000;
+            if (TRANSPORT === 'relay') {
+                // 远端执行器一次性跑完再回投；reset_session 在 relay 下不生效（会话在对面机器上）
+                const note = reset_session && session ? '（relay 传输下 reset_session 不生效，需在对端清理）' : '';
+                try {
+                    const link = getLink();
+                    const r = await link.call(String(task), { session, timeout_s: Math.round(timeoutMs / 1000) });
+                    const text = String(r.text || '').trim();
+                    const out = r.ok ? (text || '(空输出)') : `调用 Hermes 失败: ${text.slice(0, 600)}`;
+                    relayLog({ plugin: 'call_hermes', ok: Boolean(r.ok), transport: 'relay', session: session || null,
+                        task: taskBrief, elapsedMs: r.elapsed_ms || (Date.now() - startedAt), outLen: text.length });
+                    return out + note;
+                }
+                catch (e) {
+                    relayLog({ plugin: 'call_hermes', ok: false, transport: 'relay', task: taskBrief,
+                        elapsedMs: Date.now() - startedAt, error: String(e && e.message || e).slice(0, 300) });
+                    return `调用 Hermes 失败（relay）: ${String(e && e.message || e).slice(0, 600)}`;
+                }
+            }
             const args = ['chat', '-q', String(task)];
             if (session) {
                 if (reset_session) {
